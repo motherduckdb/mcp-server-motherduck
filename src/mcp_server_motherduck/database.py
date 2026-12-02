@@ -313,7 +313,7 @@ class DatabaseClient:
     def _execute(self, query: str) -> dict[str, Any]:
         """Execute query and return JSON-serializable result."""
         self._ensure_connected()
-        # Get connection to use
+        # Get connection or isolated cursor to use
         if self.conn is None:
             conn = duckdb.connect(
                 self.db_path,
@@ -321,7 +321,7 @@ class DatabaseClient:
                 read_only=self._read_only,
             )
         else:
-            conn = self.conn
+            conn = self.conn.cursor()
 
         try:
             # Temporary connections must receive the same initialization as
@@ -372,9 +372,8 @@ class DatabaseClient:
             return result
 
         finally:
-            # Close connection if it was temporary
-            if self.conn is None:
-                conn.close()
+            # Close temporary connection or per-call cursor
+            conn.close()
 
     def _execute_direct(
         self, conn: duckdb.DuckDBPyConnection, query: str
@@ -442,7 +441,7 @@ class DatabaseClient:
                 read_only=self._read_only,
             )
         else:
-            conn = self.conn
+            conn = self.conn.cursor()
 
         try:
             if self.conn is None:
@@ -454,8 +453,7 @@ class DatabaseClient:
             rows = [list(row) for row in q.fetchall()]
             return columns, column_types, rows
         finally:
-            if self.conn is None:
-                conn.close()
+            conn.close()
 
     def switch_database(self, path: str, read_only: bool = True) -> None:
         """
