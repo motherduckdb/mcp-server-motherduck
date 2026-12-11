@@ -260,6 +260,7 @@ The MCP endpoint is available at `http://localhost:8000/mcp`. CLI flags and env 
 
 ## Troubleshooting
 
+- **`In-memory databases require the --read-write flag`**: The CLI defaults to `:memory:`, which DuckDB cannot open in read-only mode. Run `uvx mcp-server-motherduck --read-write` for a temporary in-memory database, or supply `--db-path /absolute/path/to/db.duckdb` to open an existing file read-only.
 - **`spawn uvx ENOENT`**: Specify full path to `uvx` (run `which uvx` to find it)
 - **File locked**: Make sure `--ephemeral-connections` is turned on (default: true) and that you're not connected in read-write mode
 
