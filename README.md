@@ -195,6 +195,8 @@ Add the following to your Kiro MCP config file (`~/.kiro/settings/mcp.json` for 
 
 *Requires `--allow-switch-databases` flag
 
+`list_tables` lists all schemas in the selected database unless you pass `schema`. In contrast, `list_columns` defaults to the current schema. For a result with `schema: "analytics"` and `name: "events"`, pass `table="events", schema="analytics"` to `list_columns`. If you selected a different database for `list_tables`, pass the same `database` to `list_columns`.
+
 All tools return JSON. Results are limited to 1024 rows / 50,000 chars by default (configurable via `--max-rows`, `--max-chars`).
 
 ## Securing for Production
