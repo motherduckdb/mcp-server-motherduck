@@ -82,9 +82,15 @@ class DatabaseClient:
 
         self.conn = None
         self._conn_initialized = False
+        # Tool calls can arrive concurrently on worker threads. A DuckDB
+        # connection holds one pending result, and init SQL such as
+        # `SET lock_configuration = true` may only run once per instance, so
+        # each call runs its connect, init SQL, execute and fetch steps under
+        # this lock.
+        self._lock = threading.Lock()
 
     def _ensure_connected(self) -> None:
-        """Lazily initialize the database connection on first use."""
+        """Lazily initialize the database connection on first use. Call with self._lock held."""
         if not self._conn_initialized:
             self.conn = self._initialize_connection()
             self._conn_initialized = True
@@ -417,7 +423,8 @@ class DatabaseClient:
     def query(self, query: str) -> dict[str, Any]:
         """Execute a SQL query and return JSON-serializable result."""
         try:
-            return self._execute(query)
+            with self._lock:
+                return self._execute(query)
         except ValueError:
             # Re-raise ValueError (timeout, etc.) as-is
             raise
@@ -434,28 +441,29 @@ class DatabaseClient:
         Execute a query and return raw results (columns, types, rows).
         Used by catalog tools that need custom result formatting.
         """
-        self._ensure_connected()
-        if self.conn is None:
-            conn = duckdb.connect(
-                self.db_path,
-                config={"custom_user_agent": f"mcp-server-motherduck/{SERVER_VERSION}"},
-                read_only=self._read_only,
-            )
-        else:
-            conn = self.conn
-
-        try:
+        with self._lock:
+            self._ensure_connected()
             if self.conn is None:
-                self._execute_init_sql(conn)
+                conn = duckdb.connect(
+                    self.db_path,
+                    config={"custom_user_agent": f"mcp-server-motherduck/{SERVER_VERSION}"},
+                    read_only=self._read_only,
+                )
+            else:
+                conn = self.conn
 
-            q = conn.execute(query)
-            columns = [d[0] for d in q.description] if q.description else []
-            column_types = [str(d[1]) for d in q.description] if q.description else []
-            rows = [list(row) for row in q.fetchall()]
-            return columns, column_types, rows
-        finally:
-            if self.conn is None:
-                conn.close()
+            try:
+                if self.conn is None:
+                    self._execute_init_sql(conn)
+
+                q = conn.execute(query)
+                columns = [d[0] for d in q.description] if q.description else []
+                column_types = [str(d[1]) for d in q.description] if q.description else []
+                rows = [list(row) for row in q.fetchall()]
+                return columns, column_types, rows
+            finally:
+                if self.conn is None:
+                    conn.close()
 
     def switch_database(self, path: str, read_only: bool = True) -> None:
         """
@@ -470,32 +478,33 @@ class DatabaseClient:
             path: New database path (local file, :memory:, or md:database_name)
             read_only: Whether to connect in read-only mode
         """
-        new_db_path, new_db_type = self._resolve_db_path_type(
-            path, self._motherduck_token, self._saas_mode
-        )
+        with self._lock:
+            new_db_path, new_db_type = self._resolve_db_path_type(
+                path, self._motherduck_token, self._saas_mode
+            )
 
-        # Open the new database before touching the current one, so a failed
-        # switch (bad file, bad token, failing init SQL) leaves the current
-        # connection and its state usable. Closing first would also drop all
-        # data in an in-memory database.
-        previous_state = (self._read_only, self.user_db_path, self.db_path, self.db_type)
-        self._read_only = read_only
-        self.user_db_path = path
-        self.db_path, self.db_type = new_db_path, new_db_type
-        try:
-            # None for read-only local DuckDB (ephemeral connections)
-            new_conn = self._initialize_connection()
-        except Exception:
-            self._read_only, self.user_db_path, self.db_path, self.db_type = previous_state
-            raise
-
-        # Close the previous connection now that the new one is ready
-        if self.conn is not None:
+            # Open the new database before touching the current one, so a failed
+            # switch (bad file, bad token, failing init SQL) leaves the current
+            # connection and its state usable. Closing first would also drop all
+            # data in an in-memory database.
+            previous_state = (self._read_only, self.user_db_path, self.db_path, self.db_type)
+            self._read_only = read_only
+            self.user_db_path = path
+            self.db_path, self.db_type = new_db_path, new_db_type
             try:
-                self.conn.close()
+                # None for read-only local DuckDB (ephemeral connections)
+                new_conn = self._initialize_connection()
             except Exception:
-                pass  # Ignore close errors
-        self.conn = new_conn
-        self._conn_initialized = True
+                self._read_only, self.user_db_path, self.db_path, self.db_type = previous_state
+                raise
 
-        logger.info(f"Switched to database: {path} (read_only={read_only})")
+            # Close the previous connection now that the new one is ready
+            if self.conn is not None:
+                try:
+                    self.conn.close()
+                except Exception:
+                    pass  # Ignore close errors
+            self.conn = new_conn
+            self._conn_initialized = True
+
+            logger.info(f"Switched to database: {path} (read_only={read_only})")
