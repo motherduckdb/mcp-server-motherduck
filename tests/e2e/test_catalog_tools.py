@@ -307,3 +307,51 @@ async def test_catalog_tools_always_readonly(memory_client):
             if hasattr(tool, "annotations") and tool.annotations:
                 assert getattr(tool.annotations, "readOnlyHint", None) is True
                 assert getattr(tool.annotations, "destructiveHint", None) is False
+
+
+@pytest.mark.asyncio
+async def test_list_tables_ignores_name_case(memory_client):
+    """Database and schema filters match like DuckDB identifiers do."""
+    for sql in ('CREATE SCHEMA "Sales"', 'CREATE TABLE "Sales"."Orders" (id INTEGER)'):
+        await memory_client.call_tool_mcp("execute_query", {"sql": sql})
+
+    result = await memory_client.call_tool_mcp(
+        "list_tables", {"database": "MEMORY", "schema": "sales"}
+    )
+    data = parse_json_result(result)
+    assert data["success"] is True
+    assert (data["database"], data["schema"]) == ("memory", "Sales")
+    assert [t["name"] for t in data["tables"]] == ["Orders"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("name", "object_type"), [("Users", "table"), ("ActiveUsers", "view")])
+async def test_list_columns_ignores_name_case(memory_client, name, object_type):
+    """Tables and views are found however the names are capitalised."""
+    for sql in (
+        'CREATE SCHEMA "Sales"',
+        'CREATE TABLE "Sales"."Users" (id INTEGER)',
+        'CREATE VIEW "Sales"."ActiveUsers" AS SELECT id FROM "Sales"."Users"',
+    ):
+        await memory_client.call_tool_mcp("execute_query", {"sql": sql})
+
+    result = await memory_client.call_tool_mcp(
+        "list_columns", {"database": "Memory", "schema": "SALES", "table": name.lower()}
+    )
+    data = parse_json_result(result)
+    assert data["success"] is True
+    assert (data["database"], data["schema"], data["table"]) == ("memory", "Sales", name)
+    assert data["objectType"] == object_type
+    assert [c["name"] for c in data["columns"]] == ["id"]
+
+
+@pytest.mark.asyncio
+async def test_list_columns_keeps_non_ascii_case(memory_client):
+    """DuckDB ignores case for ASCII letters only: "Äb" and "äb" are two tables."""
+    for sql in ('CREATE TABLE "Äb" (upper_id INTEGER)', 'CREATE TABLE "äb" (lower_id INTEGER)'):
+        await memory_client.call_tool_mcp("execute_query", {"sql": sql})
+
+    for table, column in (("ÄB", "upper_id"), ("äB", "lower_id")):
+        result = await memory_client.call_tool_mcp("list_columns", {"table": table})
+        data = parse_json_result(result)
+        assert [c["name"] for c in data["columns"]] == [column]
