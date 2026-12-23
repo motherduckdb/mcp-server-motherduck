@@ -299,6 +299,49 @@ class TestNestedTypes:
         assert data["success"] is True
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "sql, expected",
+        [
+            (
+                "SELECT histogram(d) FROM (VALUES (DATE '2024-01-15'), (DATE '2024-01-15'), "
+                "(DATE '2024-01-16')) t(d)",
+                {"2024-01-15": 2, "2024-01-16": 1},
+            ),
+            ("SELECT MAP {TIMESTAMP '2024-01-15 14:30:00': 1}", {"2024-01-15 14:30:00": 1}),
+            ("SELECT MAP {1.50::DECIMAL(5,2): 'a'}", {"1.50": "a"}),
+            (
+                "SELECT MAP {'550e8400-e29b-41d4-a716-446655440000'::UUID: 1}",
+                {"550e8400-e29b-41d4-a716-446655440000": 1},
+            ),
+            (
+                "SELECT {'days': [MAP {DATE '2024-01-15': MAP {1.5: 'a'}}]}",
+                {"days": [{"2024-01-15": {"1.5": "a"}}]},
+            ),
+            ("SELECT array_value(MAP {DATE '2024-01-15': 1})", [{"2024-01-15": 1}]),
+            # Keys that look the same as strings keep both entries
+            (
+                "SELECT MAP {union_value(d := DATE '2024-01-15')::UNION(d DATE, s VARCHAR): 1, "
+                "union_value(s := '2024-01-15')::UNION(d DATE, s VARCHAR): 2}",
+                {"key": ["2024-01-15", "2024-01-15"], "value": [1, 2]},
+            ),
+            (
+                "SELECT MAP {union_value(d := 1.1)::UNION(d DECIMAL(5,1), f DOUBLE): 1, "
+                "union_value(f := 1.1::DOUBLE)::UNION(d DECIMAL(5,1), f DOUBLE): 2}",
+                {"key": ["1.1", "1.1"], "value": [1, 2]},
+            ),
+            # Key types JSON already supports are unchanged
+            ("SELECT MAP {1: 'one', 2: 'two'}", {"1": "one", "2": "two"}),
+            ("SELECT MAP {true: 1}", {"true": 1}),
+        ],
+    )
+    async def test_map_key_types(self, memory_client, sql, expected):
+        """Test MAP keys that are not strings, including maps nested in other types."""
+        result = await memory_client.call_tool_mcp("execute_query", {"sql": sql})
+        assert result.isError is False, get_result_text(result)
+        data = parse_json_result(result)
+        assert data["rows"] == [[expected]]
+
+    @pytest.mark.asyncio
     async def test_nested_list_of_structs(self, memory_client):
         """Test nested LIST of STRUCT types."""
         result = await memory_client.call_tool_mcp(

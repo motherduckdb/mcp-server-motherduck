@@ -22,6 +22,28 @@ def quote_sql_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 
 
+def _stringify_map_keys(value: Any) -> Any:
+    """
+    Convert MAP keys to the strings they have in JSON.
+
+    DuckDB returns a MAP as a dict. json.dumps(default=str) converts unsupported
+    values (DATE, DECIMAL, UUID, ...) but raises a TypeError on unsupported dict keys.
+    """
+    if isinstance(value, dict):
+        keys = [
+            json.dumps(k) if k is None or isinstance(k, (int, float)) else str(k) for k in value
+        ]
+        values = [_stringify_map_keys(v) for v in value.values()]
+        if len(set(keys)) < len(keys):
+            # Different keys of a UNION type can look the same as strings. Keep both
+            # entries, in the form DuckDB uses for maps it cannot return as a dict.
+            return {"key": keys, "value": values}
+        return dict(zip(keys, values, strict=True))
+    if isinstance(value, (list, tuple)):
+        return [_stringify_map_keys(v) for v in value]
+    return value
+
+
 def _is_read_scaling_connection(conn: duckdb.DuckDBPyConnection) -> bool:
     """
     Check if a MotherDuck connection is using read-scaling.
@@ -353,7 +375,11 @@ class DatabaseClient:
                 )
 
             # Check character limit on JSON output
-            json_output = json.dumps(result, default=str)
+            try:
+                json_output = json.dumps(result, default=str)
+            except TypeError:
+                rows = result["rows"] = _stringify_map_keys(rows)
+                json_output = json.dumps(result, default=str)
             if len(json_output) > self._max_chars:
                 # Progressively reduce rows until under limit
                 while rows and len(json_output) > self._max_chars:
