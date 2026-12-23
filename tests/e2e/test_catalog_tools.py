@@ -343,3 +343,15 @@ async def test_list_columns_ignores_name_case(memory_client, name, object_type):
     assert (data["database"], data["schema"], data["table"]) == ("memory", "Sales", name)
     assert data["objectType"] == object_type
     assert [c["name"] for c in data["columns"]] == ["id"]
+
+
+@pytest.mark.asyncio
+async def test_list_columns_keeps_non_ascii_case(memory_client):
+    """DuckDB ignores case for ASCII letters only: "Äb" and "äb" are two tables."""
+    for sql in ('CREATE TABLE "Äb" (upper_id INTEGER)', 'CREATE TABLE "äb" (lower_id INTEGER)'):
+        await memory_client.call_tool_mcp("execute_query", {"sql": sql})
+
+    for table, column in (("ÄB", "upper_id"), ("äB", "lower_id")):
+        result = await memory_client.call_tool_mcp("list_columns", {"table": table})
+        data = parse_json_result(result)
+        assert [c["name"] for c in data["columns"]] == [column]
