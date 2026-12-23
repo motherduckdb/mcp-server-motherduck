@@ -4,7 +4,7 @@ List tables tool - List all tables and views in a database.
 
 from typing import Any
 
-from ..database import quote_sql_string
+from ..database import quote_sql_string, sql_name_matches
 
 DESCRIPTION = (
     "List all tables and views in a database with their comments. "
@@ -37,9 +37,10 @@ def list_tables(
         # Validate explicit catalog filters so an unknown database or schema is
         # distinguishable from an existing catalog that contains no objects.
         _, _, database_rows = db_client.execute_raw(f"""
-            SELECT 1
+            SELECT database_name
             FROM duckdb_databases()
-            WHERE database_name = {quote_sql_string(database)}
+            WHERE {sql_name_matches("database_name", database)}
+            ORDER BY database_name = {quote_sql_string(database)} DESC
             LIMIT 1
         """)
         if not database_rows:
@@ -50,13 +51,15 @@ def list_tables(
                 "error": f"Database not found: {database}",
                 "errorType": "NotFoundError",
             }
+        database = database_rows[0][0]
 
         if schema is not None:
             _, _, schema_rows = db_client.execute_raw(f"""
-                SELECT 1
+                SELECT schema_name
                 FROM duckdb_schemas()
                 WHERE database_name = {quote_sql_string(database)}
-                  AND schema_name = {quote_sql_string(schema)}
+                  AND {sql_name_matches("schema_name", schema)}
+                ORDER BY schema_name = {quote_sql_string(schema)} DESC
                 LIMIT 1
             """)
             if not schema_rows:
@@ -67,6 +70,7 @@ def list_tables(
                     "error": f"Schema not found: {database}.{schema}",
                     "errorType": "NotFoundError",
                 }
+            schema = schema_rows[0][0]
 
         # Build schema filter
         schema_filter = f"AND schema_name = {quote_sql_string(schema)}" if schema else ""

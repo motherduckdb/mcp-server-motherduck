@@ -2,6 +2,7 @@ import json
 import logging
 import os
 import re
+import string
 import threading
 from typing import Any, Literal, Optional
 
@@ -10,6 +11,12 @@ import duckdb
 from .configs import SERVER_VERSION
 
 logger = logging.getLogger("mcp_server_motherduck")
+
+
+def sql_name_matches(column: str, name: str) -> str:
+    """SQL condition matching a catalog name as DuckDB does: only ASCII letters ignore case."""
+    fold = f"'{string.ascii_uppercase}', '{string.ascii_lowercase}'"
+    return f"translate({column}, {fold}) = translate({quote_sql_string(name)}, {fold})"
 
 
 def quote_sql_string(value: str) -> str:
