@@ -89,6 +89,19 @@ See [Command Line Parameters](#command-line-parameters) for more options, [Secur
 
 Any MCP-compatible client can use this server. Add the JSON configuration from [Quick Start](#quick-start) to your client's MCP config file. Consult your client's documentation for the config file location.
 
+For MotherDuck's hosted remote MCP server (`https://api.motherduck.com/mcp`), [Agent Foundation (a13n)](https://a13n.dev/integrations/#motherduck) includes a built-in preset using OAuth DCR:
+
+```yaml
+schema_version: "2"
+kind: mcp_server
+id: mcp-motherduck
+name: MotherDuck
+transport:
+  url: https://api.motherduck.com/mcp
+  oauth:
+    registration: dcr
+```
+
 <details>
 <summary><b>Claude Code CLI commands</b></summary>
 
